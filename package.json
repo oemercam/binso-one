@@ -57,7 +57,7 @@
     "qa:doctor": "node scripts/qa-doctor.mjs"
   },
   "dependencies": {
-    "@simplewebauthn/browser": "13.3.0",
+    "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.1.0",
     "@swc/helpers": "0.5.24",
     "exceljs": "4.4.0",
