@@ -96,6 +96,8 @@
   "pnpm": {
     "overrides": {
       "minimatch": "11.0.12",
+      "cross-spawn@7.0.6": "7.1.1",
+      "exceljs>unzipper": "0.12.5",
       "tinyglobby": "file:./scripts/eslint/tsconfig-glob",
       "source-map-js": "1.2.2",
       "exceljs>uuid": "11.1.1",
