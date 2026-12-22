@@ -1,4 +1,4 @@
-name: One-time exact candidate dependency regression (not for main)
+name: One-time exact source packaging proof (not for main)
 on:
   push:
     branches: [work/binso-one-audit-diagnostic-20261222]
@@ -9,94 +9,6 @@ permissions:
 env:
   BINSO_BUILD_SHA: 5b82f8eb0afd4a3d71089a85081e7f91740c9546
 jobs:
-  checks:
-    runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:18 # Docker Official Image; ECR mirror exceeded its data quota
-        env:
-          POSTGRES_USER: binso_test
-          POSTGRES_PASSWORD: binso_test
-          POSTGRES_DB: binso_v213_test
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U binso_test -d binso_v213_test"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 5b82f8eb0afd4a3d71089a85081e7f91740c9546
-          persist-credentials: false
-          fetch-depth: 0 # Immutable navigation comparisons need historical source objects.
-      - uses: ./.github/actions/setup-node
-      - run: pnpm release:check
-      - run: pnpm db:contract
-      - name: Verify reviewed production evidence origin
-        if: github.event_name == 'workflow_dispatch' && inputs.release_profile == 'production' && inputs.production_evidence_run_id != ''
-        uses: ./.github/actions/verify-production-evidence
-        with:
-          run_id: ${{ inputs.production_evidence_run_id }}
-          source_sha: ${{ github.sha }}
-      - name: Download reviewed evidence without changing source commits
-        if: github.event_name == 'workflow_dispatch' && inputs.release_profile == 'production' && inputs.production_evidence_run_id != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: binso-production-evidence-${{ github.sha }}
-          run-id: ${{ inputs.production_evidence_run_id }}
-          github-token: ${{ github.token }}
-          path: .production-evidence
-      - name: Require real source-bound production acceptance
-        if: github.event_name == 'workflow_dispatch' && inputs.release_profile == 'production'
-        env:
-          BINSO_PRODUCTION_ACCEPTANCE_REGISTER: ${{ inputs.production_evidence_run_id != '' && '.production-evidence/register.json' || 'docs/operations/production-acceptance.json' }}
-          BINSO_PRODUCTION_EVIDENCE_ROOT: ${{ inputs.production_evidence_run_id != '' && '.production-evidence' || '.' }}
-        run: pnpm ops:readiness --production
-      - run: pnpm test
-      - name: PWA worker regressions
-        run: node scripts/pwa-worker-regression.mjs
-      - name: Password policy
-        run: node scripts/password-policy-test.mjs
-      - name: Public SEO metadata
-        run: node scripts/public-seo-test.mjs
-      - name: Error boundary recovery
-        run: node scripts/error-boundary-test.mjs
-      - name: Legacy checksum attestation adversaries
-        run: node scripts/legacy-checksum-attestation-test.mjs
-      - name: Zurich browser calendar boundaries
-        run: node scripts/browser-calendar-test.mjs
-      - name: Fast UX compliance contracts
-        # Runtime/rate-limit/demo/navigation contracts already ran in pnpm test.
-        run: |
-          node scripts/compliance/selftest.mjs
-          node scripts/compliance/report-test.mjs
-          node scripts/quality-browser-plan-test.mjs
-          node scripts/workflow-safety-test.mjs
-          node scripts/release-artifact-test.mjs
-      - name: Real isolated PostgreSQL parallel process gate
-        env:
-          BINSO_DB_PARALLEL_TEST_URL: postgres://binso_test:binso_test@127.0.0.1:5432/binso_v213_test
-        run: |
-          node scripts/postgres-parallel-test.mjs
-          node scripts/auth-integrity-test.mjs --postgres
-          node scripts/registration-test.mjs --postgres
-          node scripts/passkey-test.mjs --postgres
-      - name: Native resource quota concurrency
-        env:
-          BINSO_QUOTA_TEST_URL: postgres://binso_test:binso_test@127.0.0.1:5432/binso_quota_review_test
-        run: |
-          node --input-type=module -e "import pg from 'pg';const c=new pg.Client({connectionString:new URL('/postgres',process.env.BINSO_QUOTA_TEST_URL).href});await c.connect();try{await c.query('create database binso_quota_review_test')}finally{await c.end()}"
-          node scripts/resource-quota-test.mjs
-      - run: pnpm lint
-      - run: pnpm css:check
-      - run: pnpm typecheck
-      - name: Record successful scoped architecture lint evidence
-        run: |
-          mkdir -p evidence/static
-          node --input-type=module -e 'import fs from "node:fs";import {identity} from "./scripts/compliance/identity.mjs";fs.writeFileSync("evidence/static/compliance-lint.json",JSON.stringify({schemaVersion:1,...identity(),route:"customer-app",state:"source",checks:[{id:"UX-ARC-001",status:"passed",observed:{command:"pnpm lint",exit:0,scope:"existing central-ui owner rules; full lint"}}]}));'
-      - run: pnpm security:scan
-      - name: Full dependency audit including development tooling
-        run: pnpm security:scan:all
   build:
     runs-on: ubuntu-24.04
     services:
@@ -134,10 +46,16 @@ jobs:
         run: node scripts/api-auth-surface-test.mjs
       - name: Runtime smoke test
         run: bash scripts/runtime-smoke.sh
-      - name: Package production candidate
-        run: bash scripts/package-production.sh
-      - name: Smoke test exact production artifact
-        run: bash scripts/smoke-production-artifact.sh
+      - name: Package production candidate (checked-out source identity)
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BINSO_BUILD_SHA"
+          GITHUB_SHA="$BINSO_BUILD_SHA" bash scripts/package-production.sh
+      - name: Smoke test exact production artifact (checked-out source identity)
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BINSO_BUILD_SHA"
+          GITHUB_SHA="$BINSO_BUILD_SHA" bash scripts/smoke-production-artifact.sh
       - name: Bind tested ZIP bytes to the source SHA
         run: node scripts/release-artifact.mjs create deploy "$BINSO_BUILD_SHA"
 
