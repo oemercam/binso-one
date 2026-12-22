@@ -31,3 +31,7 @@ updates:
           - patch
         patterns:
           - "*"
+        # The refresh operation may not carry top-level ignore conditions.
+        # Never separate this config update from its version-specific patch.
+        exclude-patterns:
+          - "eslint-config-next"
