@@ -11,6 +11,18 @@ import {createHash,createHmac,createCipheriv,randomBytes} from 'node:crypto';
 import pg from 'pg';
 import {moduleUrl,financialModuleUrl,planCatalogModuleUrl} from './data-test-modules.mjs';
 
+function isolatedReadUrl(value){
+ if(typeof value!=='string'||!value.startsWith('/api/')||value.includes('\\')||value.includes('\r')||value.includes('\n')||value.includes('\t')||value.includes('\0')||value.includes('#'))throw new Error('Refuses a non-local API test path');
+ const target=new URL('http://127.0.0.1:3218');
+ const parsed=new URL(value,target);
+ if(parsed.origin!==target.origin||parsed.username||parsed.password||!parsed.pathname.startsWith('/api/'))throw new Error('Refuses a non-local API test path');
+ target.pathname=parsed.pathname;
+ target.search=parsed.search;
+ return target;
+}
+for(const value of ["/api/health","/api/demo/data?collection=customers","/api/documents/RE-2026-001/versions?version=1","/api/documents?kind=invoice&payment_status=eq.overpaid","/api/documents/RE%202026/pdf"])assert.equal(isolatedReadUrl(value).href,'http://127.0.0.1:3218'+value);
+for(const value of ["https://example.invalid/","//example.invalid/api/health","@example.invalid/api/health","/other/health","/api/../other","/api/%2e%2e/other","/api/health#fragment","/api/\\other","/api/\nhealth","/api/\thealth","/api/\u0000health","/api/\rhealth"])assert.throws(()=>isolatedReadUrl(value),/non-local API test path/);
+
 const address=process.env.BINSO_DB_PARALLEL_TEST_URL;
 if(!address)throw new Error('Explicit isolated PostgreSQL URL required');
 const url=new URL(address);
@@ -85,7 +97,7 @@ try{
    }catch(diagnosticError){console.error('Isolated HTTP diagnostics unavailable',diagnosticError.message);}
   };
   let diagnostics;const timer=setTimeout(()=>{diagnostics=diagnose();},10000);timer.unref();
-  try{const response=await fetch(base+path,{headers:{cookie},redirect:'manual',signal:AbortSignal.timeout(15000)});return {status:response.status,data:response.headers.get('content-type')?.includes('json')?await response.json():await response.arrayBuffer()};}
+  try{const response=await fetch(isolatedReadUrl(path),{headers:{cookie},redirect:'manual',signal:AbortSignal.timeout(15000)});return {status:response.status,data:response.headers.get('content-type')?.includes('json')?await response.json():await response.arrayBuffer()};}
   catch(error){console.error('Isolated HTTP read failed',{path,actor,error:error.message});await diagnostics;console.error('Isolated server tail',logs.slice(-4000));throw error;}
   finally{clearTimeout(timer);}
  };
@@ -246,13 +258,15 @@ try{
  for(const path of ['/api/expenses/[id]','/api/documents/[number]','/api/documents/[number]/pdf','/api/documents/[number]/versions','/api/documents/[number]/followups','/api/files/[id]/download'])covered.add(path);
  for(const path of await verifyAdditionalHttpReads({pool,base,get,cookies,roles,organizations,customer,project,employee}))covered.add(path);
  const publicEntries=new Set(['/api/auth/invitation','/api/health','/api/health/ready','/api/health/retention','/api/demo/session','/api/operator/sso/callback']);
- const uncoveredGets=[];
- for(const api of inventory.apis.filter(item=>item.methods.includes('GET'))){
-  if(api.path.startsWith('/api/operator/')&&!publicEntries.has(api.path)||api.path.startsWith('/api/demo/')&&!publicEntries.has(api.path)){
-   for(const role of roles)assert.equal((await get(api.path.replace(/\[[^\]]+\]/g,customer.id)+(api.path==='/api/demo/data'?'?collection=customers':''),cookies.get('0:'+role))).status,(api.path.startsWith('/api/demo/')||api.path==='/api/operator/demo-session')?410:401,role+' separate session boundary '+api.path);covered.add(api.path);
-  }
-  if(!covered.has(api.path)&&!publicEntries.has(api.path))uncoveredGets.push(api.path);
+ // Inventory is a coverage assertion only; local file contents never become an HTTP destination.
+ const boundaryRoutes=["/api/demo/dashboard","/api/demo/data","/api/demo/finance","/api/demo/platform-finance","/api/operator/accounts","/api/operator/announcements","/api/operator/audit","/api/operator/customers/[id]","/api/operator/customers","/api/operator/dashboard","/api/operator/demo-session","/api/operator/finance","/api/operator/maintenance","/api/operator/monitoring","/api/operator/notifications/push","/api/operator/payments","/api/operator/preferences","/api/operator/restrictions","/api/operator/tickets/[id]","/api/operator/tickets","/api/operator/users"];
+ const inventoriedGets=inventory.apis.filter(item=>item.methods.includes('GET'));
+ const inventoriedBoundaryRoutes=inventoriedGets.filter(api=>(api.path.startsWith('/api/operator/')||api.path.startsWith('/api/demo/'))&&!publicEntries.has(api.path)).map(api=>api.path);
+ assert.deepEqual([...boundaryRoutes].sort(),[...inventoriedBoundaryRoutes].sort(),'Every private demo/operator GET requires an explicitly reviewed local test route');
+ for(const route of boundaryRoutes){
+  for(const role of roles)assert.equal((await get(route.replace(/\[[^\]]+\]/g,customer.id)+(route==='/api/demo/data'?'?collection=customers':''),cookies.get('0:'+role))).status,(route.startsWith('/api/demo/')||route==='/api/operator/demo-session')?410:401,role+' separate session boundary '+route);covered.add(route);
  }
+ const uncoveredGets=inventoriedGets.filter(api=>!covered.has(api.path)&&!publicEntries.has(api.path)).map(api=>api.path);
  assert.deepEqual(uncoveredGets,[],'Every inventoried GET requires an executed HTTP contract');
  console.log('Complete GET inventory coverage: '+inventory.apis.filter(item=>item.methods.includes('GET')).length+' routes; no omitted private GETs.');
  const write=async(method,path,body,role)=>{
