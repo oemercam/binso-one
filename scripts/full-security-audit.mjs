@@ -8,6 +8,16 @@ export function checkAdvisories(report){
  }
  return [];
 }
+// Report identifiers only. Do not print registry payloads, paths or remediation
+// text, which may contain unrelated or untrusted information.
+export function describeNonBlockingAdvisories(report){
+ checkAdvisories(report);
+ return Object.values(report.advisories).map(advisory=>({
+  severity:advisory.severity,
+  advisory:typeof advisory.github_advisory_id==='string'&&/^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i.test(advisory.github_advisory_id)?advisory.github_advisory_id:typeof advisory.id==='number'&&Number.isSafeInteger(advisory.id)&&advisory.id>0?String(advisory.id):'unknown',
+  package:typeof advisory.module_name==='string'&&advisory.module_name.length<=214&&/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(advisory.module_name)?advisory.module_name:'unknown'
+ }));
+}
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  // Never allow a development exception to bypass the production dependency gate.
  const production=spawnSync('pnpm',['audit','--prod','--audit-level','high'],{stdio:'inherit',shell:process.platform==='win32'});
@@ -17,5 +27,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  if(result.error)throw result.error;
  if(result.status===0)console.log('Full dependency audit passed.');
  else{let report;try{report=JSON.parse(result.stdout)}catch{throw new Error('Dependency audit did not return valid JSON')}
- checkAdvisories(report);throw new Error('Full dependency audit failed without a valid successful exit');}
+ const findings=describeNonBlockingAdvisories(report);
+ console.error('Dependency audit advisory identifiers (diagnostic only; gate still blocked): '+JSON.stringify(findings));
+ throw new Error('Full dependency audit failed without a valid successful exit');}
 }
