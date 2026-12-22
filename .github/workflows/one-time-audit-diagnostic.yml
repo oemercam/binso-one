@@ -1,4 +1,4 @@
-name: One-time dependency audit diagnosis (not for main)
+name: One-time semver lockfile and dependency audit (not for main)
 on:
   push:
     branches: [work/binso-one-audit-diagnostic-20261222]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  diagnose:
+  qualify-dependency:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -19,40 +19,16 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Read pinned audit results (no secrets or dependency paths)
+      - name: Resolve only patched semver versions with pinned pnpm
         shell: bash
         run: |
           set -euo pipefail
           test "$(pnpm --version)" = 10.17.1
-          node --input-type=module <<'JS'
-          import {spawnSync} from 'node:child_process';
-          let blocked = false;
-          for (const [label, args] of [
-            ['production high JSON', ['audit', '--prod', '--audit-level', 'high', '--json']],
-            ['full high JSON', ['audit', '--audit-level', 'high', '--json']],
-            ['full low JSON', ['audit', '--audit-level', 'low', '--json']],
-            ['full high text', ['audit', '--audit-level', 'high']],
-          ]) {
-            const r = spawnSync('pnpm', args, {encoding:'utf8', timeout:30000, maxBuffer:16*1024*1024});
-            console.log(JSON.stringify({label, exit:r.status, signal:r.signal, error:!!r.error, stderrPresent:!!r.stderr?.trim()}));
-            if (r.error || r.signal || r.status === null || ![0,1].includes(r.status)) { blocked=true; continue; }
-            if (!args.includes('--json')) {
-              if (r.status !== 0) blocked=true;
-              continue;
-            }
-            let report;
-            try { report=JSON.parse(r.stdout); } catch { console.log('invalid JSON'); blocked=true; continue; }
-            if (!report?.advisories || Array.isArray(report.advisories) || typeof report.advisories !== 'object' || report.error) { console.log('invalid report'); blocked=true; continue; }
-            const safe = (v) => typeof v==='string' && /^[a-zA-Z0-9@._/|<>=~^* +,:-]{1,200}$/.test(v) ? v : null;
-            const counts = report.metadata?.vulnerabilities;
-            console.log(JSON.stringify({label, counts, advisoryCount:Object.keys(report.advisories).length}));
-            for (const a of Object.values(report.advisories)) {
-              if (!a || !['low','moderate','high','critical'].includes(a.severity)) { blocked=true; continue; }
-              console.log(JSON.stringify({severity:a.severity, id:safe(a.github_advisory_id), package:safe(a.module_name), vulnerable:safe(a.vulnerable_versions), patched:safe(a.patched_versions)}));
-              if (['high','critical'].includes(a.severity)) blocked=true;
-            }
-            if (!counts || (counts.high ?? 0)>0 || (counts.critical ?? 0)>0) blocked=true;
-            if (r.status !== 0) blocked=true; // Diagnostic only: non-success remains blocking.
-          }
-          if(blocked) process.exitCode=1;
-          JS
+          pnpm install --lockfile-only --ignore-scripts
+          git diff --check
+          echo 'LOCKFILE_DIFF_BEGIN'
+          git diff --no-color -- pnpm-lock.yaml
+          echo 'LOCKFILE_DIFF_END'
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm security:scan
+          pnpm security:scan:all
