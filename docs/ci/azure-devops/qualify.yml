@@ -1,0 +1,82 @@
+# Manual qualification candidate only. No CI trigger, schedule, service connection or deploy.
+# PR-contract candidate only; full Quality, security, release, production evidence and scheduled diagnostics remain separate.
+# GitHub branch rules and existing checks stay unchanged until provider parity is proven.
+trigger: none
+pr: none
+parameters:
+- name: expectedSha
+  type: string
+  default: UNSET
+- name: baseSha
+  type: string
+  default: 67bdde13389c41ae8b93878c27e91c63279211cf
+variables:
+  CI: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+jobs:
+- job: PRContracts
+  timeoutInMinutes: 15
+  pool:
+    vmImage: ubuntu-24.04
+  steps:
+  - checkout: self
+    clean: true
+    fetchDepth: 0
+    persistCredentials: false
+  - bash: |
+      set -euo pipefail
+      for sha in "$EXPECTED_SHA" "$BASE_SHA"; do
+        [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Ungültige Commit-ID"; exit 1; }
+        git cat-file -e "$sha^{commit}"
+      done
+      [[ "$BUILD_REASON" == Manual ]]
+      [[ "$BUILD_SOURCEVERSION" == "$EXPECTED_SHA" ]]
+      [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+      git merge-base --is-ancestor "$BASE_SHA" HEAD
+      [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
+      git diff --check "$BASE_SHA" HEAD
+      git diff --check HEAD^ HEAD
+      rc=0
+      git grep -l -E '^(<<<<<<< |=======|>>>>>>> )' HEAD -- '*.html' '*.css' '*.js' '*.jsx' '*.ts' '*.tsx' '*.json' '*.yml' '*.yaml' || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        echo "Mögliche Merge-Konfliktmarker gefunden"
+        exit 1
+      elif [ "$rc" -ne 1 ]; then
+        echo "Git-Prüfung konnte nicht ausgeführt werden"
+        exit 1
+      fi
+    displayName: Exact selected candidate and Git integrity
+    env:
+      EXPECTED_SHA: ${{ parameters.expectedSha }}
+      BASE_SHA: ${{ parameters.baseSha }}
+  - bash: |
+      python3 - <<'PY'
+      import json
+      from pathlib import Path
+      p = json.loads(Path("docs/ci-profile.json").read_text(encoding="utf-8"))
+      w = Path(p["verificationWorkflow"])
+      if p["version"] != 1 or p["profile"] not in {"static","backend","critical","tooling"} or w.parent != Path(".github/workflows") or not w.is_file():
+          raise SystemExit("Ungültiges CI-Profil")
+      print("BINSO-CI-Profil:", p["profile"])
+      PY
+    displayName: BINSO-CI-Profil prüfen
+  - task: UseNode@1
+    displayName: Node 24
+    inputs:
+      version: 24.x
+      checkLatest: false
+  - bash: |
+      set -euo pipefail
+      npm install --global pnpm@10.17.1
+      pnpm install --frozen-lockfile
+    displayName: Locked dependencies
+  - bash: |
+      set -euo pipefail
+      pnpm exec next typegen
+      pnpm typecheck
+      pnpm ux:contract
+      node scripts/foundation-integration-test.mjs
+      node scripts/workflow-safety-test.mjs
+      node scripts/schema-contract-test.mjs
+      node scripts/plan-catalog-test.mjs
+    displayName: Existing PR quality contract checks
