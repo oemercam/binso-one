@@ -10,11 +10,15 @@ parameters:
 - name: baseSha
   type: string
   default: 67bdde13389c41ae8b93878c27e91c63279211cf
+- name: packageProofOnly
+  type: boolean
+  default: false
 variables:
   CI: 'true'
   NEXT_TELEMETRY_DISABLED: '1'
 jobs:
 - job: PRContracts
+  condition: and(succeeded(), eq(${{ parameters.packageProofOnly }}, false))
   timeoutInMinutes: 15
   pool:
     vmImage: ubuntu-24.04
@@ -85,3 +89,89 @@ jobs:
       node scripts/schema-contract-test.mjs
       node scripts/plan-catalog-test.mjs
     displayName: Existing PR quality contract checks
+- job: ImmutablePackageProof
+  condition: and(succeeded(), eq(${{ parameters.packageProofOnly }}, true))
+  timeoutInMinutes: 25
+  pool:
+    vmImage: ubuntu-24.04
+  steps:
+  - checkout: self
+    clean: true
+    fetchDepth: 0
+    persistCredentials: false
+  - bash: |
+      set -euo pipefail
+      [[ "$BUILD_REASON" == Manual ]]
+      [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+      [[ "$BUILD_SOURCEVERSION" == "$EXPECTED_SHA" ]]
+      [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+      git merge-base --is-ancestor "$QUALIFIED_SHA" HEAD
+      [[ "$(git diff --name-only "$QUALIFIED_SHA" HEAD)" == "docs/ci/azure-devops/qualify.yml" ]]
+      [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
+      git diff --check "$QUALIFIED_SHA" HEAD
+    displayName: Exact candidate identity and previously qualified source
+    env:
+      EXPECTED_SHA: ${{ parameters.expectedSha }}
+      QUALIFIED_SHA: 52d17d15ff713bc95dba12274653e347fd4bf0ae
+  - task: UseNode@1
+    displayName: Node 24
+    inputs:
+      version: 24.x
+      checkLatest: false
+  - bash: |
+      set -euo pipefail
+      npm install --global pnpm@10.17.1
+      pnpm install --frozen-lockfile
+    displayName: Locked dependencies
+  - bash: |
+      set -euo pipefail
+      unset DATABASE_URL BINSO_DB_PARALLEL_TEST_URL
+      pnpm build
+      PG_CONTAINER="$(docker run --rm -d -p 127.0.0.1:5432:5432 -e POSTGRES_USER=binso_test -e POSTGRES_PASSWORD=binso_test -e POSTGRES_DB=binso_v213_test postgres:18)"
+      trap 'docker stop "$PG_CONTAINER" >/dev/null 2>&1 || true' EXIT
+      for attempt in {1..30}; do
+        if docker exec "$PG_CONTAINER" pg_isready -U binso_test -d binso_v213_test; then break; fi
+        sleep 2
+      done
+      docker exec "$PG_CONTAINER" pg_isready -U binso_test -d binso_v213_test
+      BINSO_DB_PARALLEL_TEST_URL=postgresql://binso_test:binso_test@127.0.0.1:5432/binso_v213_test node scripts/api-tenant-postgres-test.mjs
+      node scripts/api-auth-surface-test.mjs
+      bash scripts/runtime-smoke.sh
+      bash scripts/package-production.sh
+      bash scripts/smoke-production-artifact.sh
+      node scripts/release-artifact.mjs create deploy "$GITHUB_SHA"
+      node scripts/release-artifact.mjs verify deploy "$GITHUB_SHA"
+      bash scripts/package-private-migrations.sh
+      tar -tzf deploy/private-migration-probe.tar.gz >/dev/null
+      tar -tzf deploy/private-migrations.tar.gz >/dev/null
+    displayName: Existing build, isolated PostgreSQL tests and exact ZIP smoke
+    env:
+      GITHUB_SHA: $(Build.SourceVersion)
+      BINSO_BUILD_SHA: $(Build.SourceVersion)
+  - bash: |
+      set -euo pipefail
+      python3 - <<'PY'
+      import hashlib, json, os, pathlib, shutil
+      source = pathlib.Path("deploy")
+      target = pathlib.Path(os.environ["BUILD_ARTIFACTSTAGINGDIRECTORY"]) / "candidate"
+      target.mkdir(parents=True, exist_ok=True)
+      files = ["binso-one.zip", "release-artifact.json", "private-migration-probe.tar.gz", "private-migrations.tar.gz"]
+      evidence = {"schemaVersion": 1, "sourceSha": os.environ["BUILD_SOURCEVERSION"], "buildId": os.environ["BUILD_BUILDID"], "kind": "candidate-package-proof", "production_authorized": False, "production_deployed": False, "files": {}}
+      for name in files:
+          path = source / name
+          assert path.is_file() and not path.is_symlink() and path.stat().st_size > 0, name
+          with path.open("rb") as f:
+              digest = hashlib.file_digest(f, "sha256").hexdigest()
+          evidence["files"][name] = {"sha256": digest, "bytes": path.stat().st_size}
+          shutil.copyfile(path, target / name)
+      manifest = json.loads((target / "release-artifact.json").read_text())
+      assert manifest["sourceSha"] == evidence["sourceSha"]
+      assert manifest["sha256"] == evidence["files"]["binso-one.zip"]["sha256"]
+      assert manifest["size"] == evidence["files"]["binso-one.zip"]["bytes"]
+      (target / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+      print(json.dumps(evidence, indent=2))
+      PY
+    displayName: Bind candidate artifact bytes and exact source SHA
+  - publish: $(Build.ArtifactStagingDirectory)/candidate
+    artifact: one-candidate-package
+    displayName: Publish candidate evidence only, no release
