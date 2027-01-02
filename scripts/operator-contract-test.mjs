@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import fs from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
@@ -17,7 +18,8 @@ const authorization=moduleUrl((await read('lib/server/operator/rbac.ts')).replac
 const repo=moduleUrl((await read('lib/server/repositories/operator-api.ts')).replace('import "server-only";','').replace("'@/config/plans'",JSON.stringify(planCatalogModuleUrl)).replace("'../http'",JSON.stringify(http)).replace("'@/lib/permissions'",JSON.stringify(permissions)));
 const repository=await import(repo);
 const env=moduleUrl('export const env={};export function requireDatabaseUrl(){throw Error("External database forbidden");}');
-const dbModule=moduleUrl((await read('lib/server/db.ts')).replace('import "server-only";','').replace('"pg"',JSON.stringify(import.meta.resolve('pg'))).replace('"@/lib/server/env"',JSON.stringify(env)));
+const logger=moduleUrl((await read('lib/server/logger.ts')).replace('import "server-only";',''));
+const dbModule=moduleUrl((await read('lib/server/db.ts')).replace('import "server-only";','').replace('"pg"',JSON.stringify(import.meta.resolve('pg'))).replace('"@/lib/server/env"',JSON.stringify(env)).replace('"./logger"',JSON.stringify(logger)));
 const audit=moduleUrl((await read('lib/server/operator/audit.ts')).replace('import "server-only";','').replace('"@/lib/server/db"',JSON.stringify(dbModule)));
 const session=moduleUrl('export async function requireOperatorSession(){return globalThis.operatorContractSession;}');
 const database=moduleUrl(`import {withPlatform} from ${JSON.stringify(dbModule)};import {listOperatorBusiness} from ${JSON.stringify(repo)};export async function operatorList(table,_select,filters){return withPlatform(c=>listOperatorBusiness(c,globalThis.operatorContractSession,table,filters));}`);
@@ -45,7 +47,7 @@ try{
  await db.exec('create extension pgcrypto;create role schema_owner;grant usage,create on schema public to schema_owner;set role schema_owner');
  for(const name of (await fs.readdir('database/migrations')).filter(n=>n.endsWith('.sql')).sort())await db.exec(await read('database/migrations/'+name));
  const query=(text,values)=>{if(failAudit&&text.includes('insert into platform_audit_events'))throw Error('Synthetic audit failure');return db.query(text,values);};
- const client={query,release(){}};globalThis.__binsoPool={query,connect:async()=>client};
+ const client=Object.assign(new EventEmitter(),{query,release(){}});globalThis.__binsoPool={query,connect:async()=>client};
  const org='00000000-0000-4000-8000-000000000086';
  await db.query("select set_config('app.platform_operator','true',false)");
  await db.query("insert into organizations(id,name,slug,is_demo) values($1,'Contract customer','operator-contract',false)",[org]);

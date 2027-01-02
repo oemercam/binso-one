@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
@@ -21,7 +22,8 @@ const nextHeaders=moduleUrl(`
  });
 `);
 const env=moduleUrl('export const env={appMode:"production",operatorEmailLoginEnabled:true,appEncryptionKey:"fixture",operatorSessionCookieName:"operator",sessionTtlHours:168};');
-const database=await load('lib/server/db.ts',{'pg':import.meta.resolve('pg'),'@/lib/server/env':moduleUrl('export const env={}; export const requireDatabaseUrl=()=>{throw Error("External database forbidden")};')});
+const logger=await load('lib/server/logger.ts');
+const database=await load('lib/server/db.ts',{'./logger':logger,'pg':import.meta.resolve('pg'),'@/lib/server/env':moduleUrl('export const env={}; export const requireDatabaseUrl=()=>{throw Error("External database forbidden")};')});
 const http=await load('lib/server/http.ts',{'next/server':import.meta.resolve('next/server.js')});
 const audit=await load('lib/server/operator/audit.ts',{'@/lib/server/db':database});
 const session=await load('lib/server/operator/session.ts',{'next/headers':nextHeaders,'@/lib/server/db':database,'@/lib/server/env':env,'./login-mode':moduleUrl('export const operatorEmailLoginEnabled=()=>true,operatorPasskeyLoginEnabled=()=>false;'),'@/lib/server/operator/entra':moduleUrl('export const getEntraOperatorIdentity=async()=>null;')});
@@ -39,7 +41,7 @@ try{
   await db.exec(await fs.readFile('database/migrations/'+migration,'utf8'));
  }
  const query=db.query.bind(db);
- globalThis.__binsoPool={query,connect:async()=>({query,release(){}})};
+ globalThis.__binsoPool={query,connect:async()=>Object.assign(new EventEmitter(),{query,release(){}})};
  const email='operator@example.invalid',secret='Abcdef1!';
  const linkToken='B'.repeat(43);
  const setupHash=createHash('sha256').update(linkToken).digest('hex');

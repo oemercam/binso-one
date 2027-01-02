@@ -88,6 +88,10 @@ jobs:
       node scripts/workflow-safety-test.mjs
       node scripts/schema-contract-test.mjs
       node scripts/plan-catalog-test.mjs
+      node scripts/db-resilience-test.mjs
+      node scripts/operator-announcement-test.mjs
+      node scripts/operator-contract-test.mjs
+      node scripts/operator-email-code-test.mjs
     displayName: Existing PR quality contract checks
 - job: ImmutablePackageProof
   condition: and(succeeded(), eq(${{ parameters.packageProofOnly }}, true))
@@ -105,15 +109,15 @@ jobs:
       [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
       [[ "$BUILD_SOURCEVERSION" == "$EXPECTED_SHA" ]]
       [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
-      git merge-base --is-ancestor "$QUALIFIED_SHA" HEAD
-      [[ "$(git diff --name-only "$QUALIFIED_SHA" HEAD)" == "$(printf '%s\n' app/einstellungen/allgemein/informationen/page.tsx docs/ci/azure-devops/qualify.yml)" ]]
+      git merge-base --is-ancestor "$PRIOR_PACKAGE_SHA" HEAD
+      [[ "$(git diff --name-only "$PRIOR_PACKAGE_SHA" HEAD)" == "$(printf '%s\n' docs/ci/azure-devops/qualify.yml lib/server/db.ts scripts/db-resilience-test.mjs scripts/operator-announcement-test.mjs scripts/operator-contract-test.mjs scripts/operator-email-code-test.mjs scripts/runtime-integrity-test.mjs)" ]]
       [[ "$(git rev-parse HEAD:app/einstellungen/allgemein/informationen/page.tsx)" == "72bdd9d9a270b12fc48a0197123a8e4d0380b098" ]]
       [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
-      git diff --check "$QUALIFIED_SHA" HEAD
-    displayName: Exact candidate identity and previously qualified source
+      git diff --check "$PRIOR_PACKAGE_SHA" HEAD
+    displayName: Exact candidate identity and prior independently verified package base
     env:
       EXPECTED_SHA: ${{ parameters.expectedSha }}
-      QUALIFIED_SHA: 0badd01261a1b8caec86e595b77e390cd0dc8f12
+      PRIOR_PACKAGE_SHA: 13223645f8b851d8d903f556c9bcfd776d20e4ed
   - task: UseNode@1
     displayName: Node 24
     inputs:
@@ -140,6 +144,7 @@ jobs:
         sleep 2
       done
       docker exec "$PG_CONTAINER" pg_isready -U binso_test -d binso_v213_test
+      BINSO_DB_PARALLEL_TEST_URL=postgresql://binso_test:binso_test@127.0.0.1:5432/binso_v213_test node scripts/db-resilience-test.mjs
       BINSO_DB_PARALLEL_TEST_URL=postgresql://binso_test:binso_test@127.0.0.1:5432/binso_v213_test node scripts/api-tenant-postgres-test.mjs
       node scripts/api-auth-surface-test.mjs
       bash scripts/runtime-smoke.sh

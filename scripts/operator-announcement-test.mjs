@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import fs from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
@@ -9,7 +10,8 @@ const validation=moduleUrl((await read('lib/server/validation.ts')).replace('imp
 const permissions=moduleUrl(await read('lib/permissions.ts'));
 const authorization=moduleUrl((await read('lib/server/operator/rbac.ts')).replace('import "server-only";','').replace('"@/lib/permissions"',JSON.stringify(permissions)));
 const env=moduleUrl('export const env={};export function requireDatabaseUrl(){throw Error("External database forbidden");}');
-const dbModule=moduleUrl((await read('lib/server/db.ts')).replace('import "server-only";','').replace('"pg"',JSON.stringify(import.meta.resolve('pg'))).replace('"@/lib/server/env"',JSON.stringify(env)));
+const logger=moduleUrl((await read('lib/server/logger.ts')).replace('import "server-only";',''));
+const dbModule=moduleUrl((await read('lib/server/db.ts')).replace('import "server-only";','').replace('"pg"',JSON.stringify(import.meta.resolve('pg'))).replace('"@/lib/server/env"',JSON.stringify(env)).replace('"./logger"',JSON.stringify(logger)));
 const audit=moduleUrl((await read('lib/server/operator/audit.ts')).replace('import "server-only";','').replace('"@/lib/server/db"',JSON.stringify(dbModule)));
 const session=moduleUrl('export async function requireOperatorSession(){return globalThis.announcementSession;}');
 let source=await read('app/api/operator/announcements/route.ts');
@@ -21,7 +23,7 @@ try{
  await db.exec('create extension pgcrypto;create role schema_owner;grant usage,create on schema public to schema_owner;set role schema_owner');
  for(const name of (await fs.readdir('database/migrations')).filter(n=>n.endsWith('.sql')).sort())await db.exec(await read('database/migrations/'+name));
  const query=async(text,values)=>{if(failAudit&&text.includes('insert into platform_audit_events'))throw Error('Synthetic audit failure');return db.query(text,values);};
- globalThis.__binsoPool={query,connect:async()=>({query,release(){}})};
+ globalThis.__binsoPool={query,connect:async()=>Object.assign(new EventEmitter(),{query,release(){}})};
  const request=(origin='http://localhost',body={title:'Synthetic notice',message:'Isolated test only',kind:'info'})=>new NextRequest('http://localhost/api/operator/announcements',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(body)});
  for(const role of ['platform_support','platform_billing','platform_auditor']){globalThis.announcementSession={role,userId:'fixture',email:'fixture@invalid.test'};assert.equal((await POST(request())).status,403);}
  globalThis.announcementSession={role:'platform_owner',userId:'fixture',email:'fixture@invalid.test'};

@@ -50,5 +50,6 @@ const obsoleteCache='binso-one-shell-obsolete-fixture';
 const events={},deleted=[],keys=[obsoleteCache,currentCache,'other-app-cache','binso-other-feature'];let claimed=false;
 vm.runInNewContext(workerSource,{self:{location:{origin:'https://fixture.invalid'},clients:{claim:()=>{claimed=true}},addEventListener:(name,fn)=>events[name]=fn},caches:{keys:async()=>keys,delete:async key=>deleted.push(key)},URL});
 let activated;events.activate({waitUntil:promise=>activated=promise});await activated;assert.deepEqual(deleted,[obsoleteCache]);assert.ok(claimed);
+await import('./db-resilience-test.mjs');
 await import('./package-patches-test.mjs');
 console.log('Bounded chunked/UTF-8/declared-size/JSON reads, sensitive-log suppression and service-worker owned-cache cleanup passed.');
