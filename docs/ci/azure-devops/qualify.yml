@@ -186,4 +186,3 @@ jobs:
   - publish: $(Build.ArtifactStagingDirectory)/candidate
     artifact: one-candidate-package
     displayName: Publish candidate evidence only, no release
-
