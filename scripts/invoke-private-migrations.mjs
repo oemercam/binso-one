@@ -2,9 +2,12 @@ import {execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {receiptContext, preflightReceiptDestination, ambiguousTriggerFailure, finalizeMigration} from './private-migration-receipt.mjs';
 
 const [input, ...extra] = process.argv.slice(2);
 if (!input || extra.length) throw new Error('Provide one migration archive');
+const context = receiptContext(input, process.env);
+await preflightReceiptDestination(context);
 
 const slotScm = 'https://app-binso-one-prod-db-migrations.scm.azurewebsites.net';
 const args = ['account', 'get-access-token', '--resource-type', 'arm', '--query', 'accessToken', '-o', 'tsv', '--only-show-errors'];
@@ -41,7 +44,7 @@ console.log('Private migration job ' + id);
 try {
   await put('.json', JSON.stringify({digest}), 'application/json');
 } catch (error) {
-  if (error.name !== 'TimeoutError') throw error;
+  if (!ambiguousTriggerFailure(error)) throw error;
   // An accepted request may outlive the response. Poll the same ID without re-submitting.
 }
 
@@ -61,18 +64,15 @@ while (Date.now() < deadline) {
   }
   if (!response.ok) throw new Error('Migration result lookup returned HTTP ' + response.status);
   const result = await response.json();
-  if (result.status !== 'success' || result.stage !== 'migration') {
-    const stage = /^[a-z_]+$/.test(String(result.stage)) ? result.stage : 'unknown';
-    throw new Error('Private migration job ' + id + ' failed at ' + stage);
-  }
-
-  try {
-    const cleanup = await request('.result.json', {method: 'DELETE', headers: {'If-Match': '*'}});
-    if (!cleanup.ok && cleanup.status !== 404) console.warn('Migration result receipt was retained');
-    await cleanup.body?.cancel();
-  } catch {
-    console.warn('Migration result receipt was retained');
-  }
+  const finalized = await finalizeMigration({result, context, jobId: id, digest,
+    cleanupResult: async () => {
+      const cleanup = await request('.result.json', {method: 'DELETE', headers: {'If-Match': '*'}});
+      const succeeded = cleanup.ok || cleanup.status === 404;
+      await cleanup.body?.cancel();
+      return succeeded;
+    }});
+  if (finalized.receiptWritten) console.log('Private PostgreSQL job receipt persisted');
+  if (!finalized.cleanupSucceeded) console.warn('Migration result receipt was retained');
   console.log('Private PostgreSQL job completed');
   process.exit(0);
 }
