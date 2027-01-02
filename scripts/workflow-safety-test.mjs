@@ -81,15 +81,15 @@ const applyMigration=appSteps.find(step=>step.name==='Apply migrations through t
 assert.ok(applyMigration.if.includes("steps.package.outputs.migrate == 'true'"));
 assert.ok(appSteps.indexOf(applyMigration)<appSteps.findIndex(step=>step.id==='release'));
 assert.equal(appSteps.find(step=>step.id==='release').if,'inputs.probe_migrations != true');
-const attestation=workflows['legacy-checksum-attestation.yml'];
-assert.deepEqual(Object.keys(attestation.on),['workflow_dispatch'],'Legacy metadata correction is manual only');
-assert.equal(attestation.on.workflow_dispatch.inputs.apply.default,false,'Read-only plan is the default');
-assert.equal(attestation.concurrency.group,'production-deploy','No concurrent deployment and checksum correction');
-assert.equal(attestation.concurrency['cancel-in-progress'],false);
-assert.equal(attestation.jobs.attest.environment,'production','Existing human environment gate remains');
-assert(attestation.jobs.attest.steps.find(step=>step.name==='Verify exact main identity').run.includes('"$SOURCE_SHA" = "$GITHUB_SHA"'));
-assert(attestation.jobs.attest.steps.some(step=>step.env?.BINSO_APPROVED_PLAN_SHA256==='${{ inputs.plan_sha256 }}'));
-assert.equal(attestation.jobs.attest.steps.at(-1).if,'always()','Scoped firewall cleanup survives rejection or failure');
+// The one-time 2026-10-27 checksum attestation is complete. Its exact historical
+// plan and receipt are documented; the ongoing release uses the private slot.
+// Never restore a hosted-runner firewall writer merely to re-run old evidence.
+assert.equal(workflows['legacy-checksum-attestation.yml'],undefined,'Completed one-time attestation must not remain a dispatchable workflow');
+assert.equal(fs.existsSync('.github/actions/postgres-runner-access/action.yml'),false,'Retired firewall composite action cannot open public runner access');
+assert.equal(fs.existsSync('scripts/postgres-runner-access.sh'),false,'Retired automation cannot create or delete hosted-runner firewall rules');
+for(const [file,workflow] of Object.entries(workflows)){
+ assert.doesNotMatch(JSON.stringify(workflow),/postgres-runner-access|firewall-rule\s+(?:create|delete)|legacy-checksum-attestation\.mjs/,'No active workflow revives the retired public database writer: '+file);
+}
 assert(workflows['quality.yml'].jobs.checks.steps.some(step=>step.run==='node scripts/legacy-checksum-attestation-test.mjs'),'Attestation adversaries are mandatory in CI');
 assert.equal(workflows['deploy-azure.yml'].permissions['id-token'],undefined,'OIDC is job-scoped');
 assert.equal(deploy.permissions['id-token'],'write');
