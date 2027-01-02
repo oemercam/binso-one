@@ -72,6 +72,11 @@ jobs:
     displayName: Locked dependencies
   - bash: |
       set -euo pipefail
+      pnpm audit --audit-level moderate
+      pnpm lint
+    displayName: Unfiltered dependency audit and ESLint compatibility
+  - bash: |
+      set -euo pipefail
       pnpm exec next typegen
       pnpm typecheck
       pnpm ux:contract
