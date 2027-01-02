@@ -1,7 +1,7 @@
 import {AppShell} from "@/components/app-shell";
 import {ListRow, SettingsGroup} from "@/components/binso-ux";
 import {legalConfig} from "@/config/legal";
-import {version} from "@/package.json";
+import packageJson from "@/package.json";
 
 export default function Page() {
   return (
@@ -9,7 +9,7 @@ export default function Page() {
       <SettingsGroup title="App-Informationen">
         <div className="settings-list">
           <ListRow title="App-Name" meta="Binso One" />
-          <ListRow title="Version" meta={version} />
+          <ListRow title="Version" meta={packageJson.version} />
           <ListRow title="Plattform" meta="Web / PWA" />
           <ListRow title="Herausgeber" meta={legalConfig.company.name} />
         </div>
