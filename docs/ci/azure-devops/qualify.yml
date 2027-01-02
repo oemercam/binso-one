@@ -106,13 +106,14 @@ jobs:
       [[ "$BUILD_SOURCEVERSION" == "$EXPECTED_SHA" ]]
       [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
       git merge-base --is-ancestor "$QUALIFIED_SHA" HEAD
-      [[ "$(git diff --name-only "$QUALIFIED_SHA" HEAD)" == "docs/ci/azure-devops/qualify.yml" ]]
+      [[ "$(git diff --name-only "$QUALIFIED_SHA" HEAD)" == "$(printf '%s\n' app/einstellungen/allgemein/informationen/page.tsx docs/ci/azure-devops/qualify.yml)" ]]
+      [[ "$(git rev-parse HEAD:app/einstellungen/allgemein/informationen/page.tsx)" == "72bdd9d9a270b12fc48a0197123a8e4d0380b098" ]]
       [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
       git diff --check "$QUALIFIED_SHA" HEAD
     displayName: Exact candidate identity and previously qualified source
     env:
       EXPECTED_SHA: ${{ parameters.expectedSha }}
-      QUALIFIED_SHA: 52d17d15ff713bc95dba12274653e347fd4bf0ae
+      QUALIFIED_SHA: 0badd01261a1b8caec86e595b77e390cd0dc8f12
   - task: UseNode@1
     displayName: Node 24
     inputs:
@@ -126,7 +127,12 @@ jobs:
   - bash: |
       set -euo pipefail
       unset DATABASE_URL BINSO_DB_PARALLEL_TEST_URL
-      pnpm build
+      pnpm lint
+      pnpm build 2>&1 | tee "$AGENT_TEMPDIRECTORY/one-build.log"
+      if grep -Fq "Should not import the named export 'version'" "$AGENT_TEMPDIRECTORY/one-build.log"; then
+        echo "JSON version import warning remains"
+        exit 1
+      fi
       PG_CONTAINER="$(docker run --rm -d -p 127.0.0.1:5432:5432 -e POSTGRES_USER=binso_test -e POSTGRES_PASSWORD=binso_test -e POSTGRES_DB=binso_v213_test postgres:18)"
       trap 'docker stop "$PG_CONTAINER" >/dev/null 2>&1 || true' EXIT
       for attempt in {1..30}; do
