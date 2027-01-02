@@ -110,7 +110,7 @@ jobs:
       [[ "$BUILD_SOURCEVERSION" == "$EXPECTED_SHA" ]]
       [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
       git merge-base --is-ancestor "$PRIOR_PACKAGE_SHA" HEAD
-      [[ "$(git diff --name-only "$PRIOR_PACKAGE_SHA" HEAD)" == "$(printf '%s\n' docs/ci/azure-devops/qualify.yml lib/server/db.ts scripts/db-resilience-test.mjs scripts/operator-announcement-test.mjs scripts/operator-contract-test.mjs scripts/operator-email-code-test.mjs scripts/runtime-integrity-test.mjs)" ]]
+      [[ "$(git diff --name-only "$PRIOR_PACKAGE_SHA" HEAD)" == "$(printf '%s\n' docs/architecture/v21-5-integration-inventory.json docs/architecture/v21-5-routes.md docs/ci/azure-devops/qualify.yml lib/server/db.ts scripts/db-resilience-test.mjs scripts/operator-announcement-test.mjs scripts/operator-contract-test.mjs scripts/operator-email-code-test.mjs scripts/runtime-integrity-test.mjs)" ]]
       [[ "$(git rev-parse HEAD:app/einstellungen/allgemein/informationen/page.tsx)" == "72bdd9d9a270b12fc48a0197123a8e4d0380b098" ]]
       [[ -z "$(git status --porcelain --untracked-files=normal)" ]]
       git diff --check "$PRIOR_PACKAGE_SHA" HEAD
@@ -186,3 +186,4 @@ jobs:
   - publish: $(Build.ArtifactStagingDirectory)/candidate
     artifact: one-candidate-package
     displayName: Publish candidate evidence only, no release
+
